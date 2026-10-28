@@ -196,28 +196,6 @@ pub(crate) fn from_file(mut file: File, resource: &str) -> Result<EpubArchive, M
             "must be the first physical entry, uncompressed",
         ));
     }
-    let local_extra_len = mime
-        .data_start()
-        .and_then(|data_start| {
-            mime.header_start()
-                .checked_add(30 + mime.name_raw().len() as u64)
-                .and_then(|header_end| data_start.checked_sub(header_end))
-        })
-        .ok_or_else(|| {
-            zip_error(
-                "mimetype",
-                io::Error::new(io::ErrorKind::InvalidData, "invalid local header bounds"),
-            )
-        })?;
-    if local_extra_len != 0 {
-        return Err(zip_error(
-            "mimetype",
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "local header contains extra fields",
-            ),
-        ));
-    }
     drop(mime);
     let mut archive = EpubArchive {
         zip,

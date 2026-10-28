@@ -171,6 +171,38 @@ fn resources(path: &Path) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
+#[test]
+fn ntfs_mimetype_supports_complete_identity_round_trip() {
+    let bytes = zip_bytes_with_mimetype_ntfs_extra(book_entries(
+        "<p>Hello <i>world</i>.</p><p>Second paragraph.</p>",
+    ));
+    let case = Case::from_book(Fixture::bytes(&bytes));
+    let original_resources = resources(&case.book.path);
+
+    let control = read_json(&case.control());
+    let source = case.response();
+    assert_eq!(control["extraction_id"], source["extraction_id"]);
+    assert_eq!(source["segments"].as_array().unwrap().len(), 2);
+    assert_eq!(control["segments"].as_array().unwrap().len(), 2);
+
+    let translations = [case.source()];
+    success(&validate(
+        &case.book.path,
+        &case.control(),
+        &translations,
+        None,
+    ));
+    success(&case.build(&translations));
+
+    assert_eq!(
+        minami::inspect_epub(&case.output()).unwrap().epub_version,
+        "2.0"
+    );
+    assert_eq!(resources(&case.output()), original_resources);
+    assert!(original_resources.contains_key("mimetype"));
+    assert_eq!(fs::read(&case.book.path).unwrap(), bytes);
+}
+
 fn m23_entries() -> Vec<Entry> {
     let mut files = asset_entries();
     replace(

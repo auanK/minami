@@ -595,16 +595,15 @@ fn zip_comment_can_contain_an_end_record_signature() {
 }
 
 #[test]
-fn mimetype_local_extra_field_is_rejected() {
+fn mimetype_ntfs_local_extra_field_is_accepted() {
     let valid = Fixture::new(entries());
     assert_eq!(inspect_epub(&valid.path).unwrap().epub_version, "2.0");
 
-    let bytes = zip_bytes_with_mimetype_local_extra(entries());
+    let bytes = zip_bytes_with_mimetype_ntfs_extra(entries());
     let mut zip = ZipArchive::new(Cursor::new(bytes.clone())).unwrap();
     zip.validate_header_consistency().unwrap();
     let mimetype = zip.by_name("mimetype").unwrap();
-    assert_eq!(mimetype.extra_data(), None);
-    assert_eq!(mimetype.data_start(), Some(30 + 8 + 9));
+    assert_eq!(mimetype.data_start(), Some(30 + 8 + 36));
     drop(mimetype);
     drop(zip);
 
@@ -625,17 +624,40 @@ fn mimetype_local_extra_field_is_rejected() {
     ]) as usize;
     assert_eq!(
         u16::from_le_bytes([bytes[central + 30], bytes[central + 31]]),
-        0
+        36
     );
+    assert_eq!(&bytes[central + 54..central + 58], &[0x0a, 0, 32, 0]);
 
-    let invalid = Fixture::bytes(&bytes);
+    let book = Fixture::bytes(&bytes);
+    assert_eq!(inspect_epub(&book.path).unwrap().epub_version, "2.0");
+
+    let timestamp = Fixture::bytes(&zip_bytes_with_mimetype_local_extra(entries()));
+    assert_eq!(inspect_epub(&timestamp.path).unwrap().epub_version, "2.0");
+}
+
+#[test]
+fn malformed_and_zip64_mimetype_local_extra_fields_are_rejected() {
+    let mut malformed = zip_bytes_with_mimetype_ntfs_extra(entries());
+    let extra = mimetype_local_extra_offset(&malformed, 0x000a);
+    malformed[extra + 2..extra + 4].copy_from_slice(&33u16.to_le_bytes());
+    let book = Fixture::bytes(&malformed);
+    let error = inspect_epub(&book.path).unwrap_err();
     assert!(
         matches!(
-            inspect_epub(&invalid.path),
-            Err(MinamiError::InvalidZip { resource, .. }) if resource == "mimetype"
+            &error,
+            MinamiError::InvalidReference { resource, .. } if resource == "mimetype"
         ),
-        "accepted a structurally valid ZIP with a mimetype local extra field"
+        "{error:?}"
     );
+
+    let mut zip64 = zip_bytes_with_mimetype_ntfs_extra(entries());
+    let extra = mimetype_local_extra_offset(&zip64, 0x000a);
+    zip64[extra..extra + 2].copy_from_slice(&0x0001u16.to_le_bytes());
+    let book = Fixture::bytes(&zip64);
+    assert!(matches!(
+        inspect_epub(&book.path),
+        Err(MinamiError::Unsupported { resource, .. }) if resource == "mimetype"
+    ));
 }
 
 #[test]

@@ -84,12 +84,28 @@ pub fn zip_bytes(entries: Vec<Entry>) -> Vec<u8> {
 }
 
 pub fn zip_bytes_with_mimetype_local_extra(entries: Vec<Entry>) -> Vec<u8> {
+    zip_bytes_with_mimetype_extra(entries, 0x5455, [1, 0, 0, 0, 0], true)
+}
+
+pub fn zip_bytes_with_mimetype_ntfs_extra(entries: Vec<Entry>) -> Vec<u8> {
+    let mut ntfs = vec![0; 32];
+    ntfs[4..6].copy_from_slice(&1u16.to_le_bytes());
+    ntfs[6..8].copy_from_slice(&24u16.to_le_bytes());
+    zip_bytes_with_mimetype_extra(entries, 0x000a, ntfs, false)
+}
+
+fn zip_bytes_with_mimetype_extra(
+    entries: Vec<Entry>,
+    extra_id: u16,
+    extra_data: impl AsRef<[u8]>,
+    local_only: bool,
+) -> Vec<u8> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     for e in entries {
         let mut options = FullFileOptions::default().compression_method(e.compression);
         if e.name == "mimetype" {
             options
-                .add_extra_field(0x5455, [1, 0, 0, 0, 0], false)
+                .add_extra_field(extra_id, extra_data.as_ref(), false)
                 .unwrap();
         }
         writer.start_file(e.name, options).unwrap();
@@ -115,13 +131,31 @@ pub fn zip_bytes_with_mimetype_local_extra(entries: Vec<Entry>) -> Vec<u8> {
         bytes[central + 31],
     ]));
     assert_eq!(&bytes[central + 46..central + 46 + name_len], b"mimetype");
-    assert_eq!(extra_len, 9);
-    bytes.drain(central + 46 + name_len..central + 46 + name_len + extra_len);
-    bytes[central + 30..central + 32].copy_from_slice(&0u16.to_le_bytes());
-    let end = end - extra_len;
-    let directory_size = u32::from_le_bytes(bytes[end + 12..end + 16].try_into().unwrap());
-    bytes[end + 12..end + 16].copy_from_slice(&(directory_size - extra_len as u32).to_le_bytes());
+    assert_eq!(extra_len, extra_data.as_ref().len() + 4);
+    if local_only {
+        bytes.drain(central + 46 + name_len..central + 46 + name_len + extra_len);
+        bytes[central + 30..central + 32].copy_from_slice(&0u16.to_le_bytes());
+        let end = end - extra_len;
+        let directory_size = u32::from_le_bytes(bytes[end + 12..end + 16].try_into().unwrap());
+        bytes[end + 12..end + 16]
+            .copy_from_slice(&(directory_size - extra_len as u32).to_le_bytes());
+    }
     bytes
+}
+
+/// Absolute offset of the first local extra record of a leading `mimetype` entry.
+pub fn mimetype_local_extra_offset(bytes: &[u8], expected_id: u16) -> usize {
+    assert_eq!(&bytes[..4], b"PK\x03\x04");
+    let name_len = usize::from(u16::from_le_bytes([bytes[26], bytes[27]]));
+    let extra_len = usize::from(u16::from_le_bytes([bytes[28], bytes[29]]));
+    let extra = 30 + name_len;
+    assert_eq!(&bytes[30..extra], b"mimetype");
+    assert!(extra_len >= 4 && bytes.len() >= extra + extra_len);
+    assert_eq!(
+        u16::from_le_bytes([bytes[extra], bytes[extra + 1]]),
+        expected_id
+    );
+    extra
 }
 
 pub struct Fixture {

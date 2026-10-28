@@ -219,7 +219,11 @@ mod tests {
                 _ => {}
             }
             let mut bytes = if variant == 8 {
-                support::zip_bytes_with_mimetype_local_extra(files)
+                let mut bytes = support::zip_bytes_with_mimetype_local_extra(files);
+                // The 0x5455 payload has 5 bytes; declaring 6 overruns the extra region.
+                let extra = support::mimetype_local_extra_offset(&bytes, 0x5455);
+                bytes[extra + 2..extra + 4].copy_from_slice(&6u16.to_le_bytes());
+                bytes
             } else {
                 support::zip_bytes(files)
             };
