@@ -15,26 +15,26 @@ use crate::MinamiError;
 
 pub(crate) fn write(
     original: &mut ZipArchive<File>,
-    xhtml: &BTreeMap<String, String>,
+    replacements: &BTreeMap<String, String>,
     output: &mut (impl Write + Seek),
 ) -> Result<(), MinamiError> {
-    write_with_budget(original, xhtml, output, MAX_ARCHIVE_BYTES)
+    write_with_budget(original, replacements, output, MAX_ARCHIVE_BYTES)
 }
 
 fn write_with_budget(
     original: &mut ZipArchive<File>,
-    xhtml: &BTreeMap<String, String>,
+    replacements: &BTreeMap<String, String>,
     output: &mut (impl Write + Seek),
     max_bytes: u64,
 ) -> Result<(), MinamiError> {
-    check_sizes(original, xhtml)?;
+    check_sizes(original, replacements)?;
     let mut bounded = BoundedWriter {
         inner: output,
         position: 0,
         max: max_bytes,
         exceeded: false,
     };
-    let result = write_entries(original, xhtml, &mut bounded);
+    let result = write_entries(original, replacements, &mut bounded);
     if bounded.exceeded {
         return Err(limit("staged EPUB", "128 MiB output ZIP"));
     }
@@ -43,14 +43,14 @@ fn write_with_budget(
 
 fn check_sizes(
     original: &ZipArchive<File>,
-    xhtml: &BTreeMap<String, String>,
+    replacements: &BTreeMap<String, String>,
 ) -> Result<(), MinamiError> {
     if original.len() > MAX_ENTRIES {
         return Err(limit("staged EPUB", "4096 ZIP entries"));
     }
-    for path in xhtml.keys() {
+    for path in replacements.keys() {
         if original.index_for_name(path).is_none() {
-            return Err(invalid(path, "rebuilt XHTML has no original ZIP resource"));
+            return Err(invalid(path, "replacement has no original ZIP resource"));
         }
     }
     let mut total = 0u64;
@@ -59,7 +59,7 @@ fn check_sizes(
             .by_index_data(index)
             .map_err(|error| zip_error("snapshot", error))?;
         let name = entry.name().map_err(|error| zip_error("snapshot", error))?;
-        let size = xhtml
+        let size = replacements
             .get(name.as_ref())
             .map_or(entry.size(), |source| source.len() as u64);
         add_size(&mut total, size, &name)?;
@@ -82,7 +82,7 @@ fn add_size(total: &mut u64, size: u64, path: &str) -> Result<(), MinamiError> {
 
 fn write_entries(
     original: &mut ZipArchive<File>,
-    xhtml: &BTreeMap<String, String>,
+    replacements: &BTreeMap<String, String>,
     output: &mut (impl Write + Seek),
 ) -> Result<(), MinamiError> {
     let mut writer = ZipWriter::new(output);
@@ -119,7 +119,7 @@ fn write_entries(
         writer
             .start_file(&name, options)
             .map_err(|error| zip_error(&name, error))?;
-        if let Some(source) = xhtml.get(&name) {
+        if let Some(source) = replacements.get(&name) {
             writer
                 .write_all(source.as_bytes())
                 .map_err(|source| write_error(&name, source))?;
@@ -141,7 +141,7 @@ fn write_entries(
 /// Read the completed file independently; no fingerprints from the writer are trusted.
 pub(crate) fn verify(
     original: &mut ZipArchive<File>,
-    xhtml: &BTreeMap<String, String>,
+    replacements: &BTreeMap<String, String>,
     file: File,
 ) -> Result<(), MinamiError> {
     let mut rebuilt = archive::from_file(file, "staged EPUB verification")?;
@@ -172,14 +172,14 @@ pub(crate) fn verify(
                 "staged EPUB changed ZIP resource type or compression",
             ));
         }
-        let expected = match xhtml.get(&path) {
+        let expected = match replacements.get(&path) {
             Some(approved) => Sha256::digest(approved.as_bytes()).into(),
             None => fingerprint(&mut source, &path)?,
         };
         if fingerprint(&mut actual, &path)? != expected {
             return Err(invalid(
                 &path,
-                "staged EPUB bytes differ from the snapshot or approved XHTML",
+                "staged EPUB bytes differ from the snapshot or approved replacement",
             ));
         }
     }

@@ -13,6 +13,7 @@ pub fn inspect_epub(path: &Path) -> Result<InspectionReport, MinamiError> {
     Ok(InspectionReport {
         epub_version: package.version,
         package_path,
+        metadata: package.metadata,
         resources: package.resources,
         spine: package.spine,
         navigation,

@@ -18,6 +18,21 @@ cargo run --locked -- inspect book.epub
 
 The command writes a JSON report to stdout on success and an error to stderr on failure.
 
+### Editing book metadata
+
+```bash
+minami metadata book.epub --title "Book title" --language pt-BR --contributor "Translation team" --role trl --credit "Portuguese edition by the translation team" --output edition.epub
+minami inspect edition.epub
+```
+
+Supply any combination of title, language, contributor and credits. Title and language replace the first corresponding Dublin Core entry or add one when absent. Additional titles and languages keep their order.
+
+`--contributor` adds a person or organization as a `dc:contributor`. Include `--role` to specify an OPF role such as `trl` (translator), `edt` (editor), or `ill` (illustrator). Custom OPF roles begin with `oth.`. [OPF 2.0.1 contributor roles](https://idpf.org/epub/20/spec/OPF_2.0_latest.htm#Section2.2.6)
+
+Use `--credit` independently for a literal credit in any language. Repeat it to add several lines, each in its own `minami:credit` package entry. The command skips credits already present and contributor entries with the same name and role. `inspect` also reads credits stored by earlier Minami versions.
+
+This command takes a finished EPUB 2 as input and publishes a verified copy to a new path. It only edits the OPF. Use it after building when working from an extraction, since the extraction ID identifies the original EPUB bytes.
+
 To extract translation input:
 
 ```bash

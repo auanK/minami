@@ -5,10 +5,11 @@ use super::{
     archive::{EpubArchive, resolve},
     attribute, child, invalid, missing, parse_xml, unsupported,
 };
-use crate::{ManifestResource, MinamiError, SpineEntry};
+use crate::{BookMetadata, ManifestResource, MinamiError, SpineEntry};
 
 pub(crate) struct Package {
     pub version: String,
+    pub metadata: BookMetadata,
     pub resources: Vec<ManifestResource>,
     pub spine: Vec<SpineEntry>,
     pub ncx_path: String,
@@ -153,6 +154,7 @@ pub(crate) fn parse(archive: &mut EpubArchive, path: &str) -> Result<Package, Mi
     }
     Ok(Package {
         version: version.into(),
+        metadata: super::metadata::read(root),
         resources,
         spine,
         ncx_path,

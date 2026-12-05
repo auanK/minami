@@ -7,6 +7,10 @@ mod x;
 pub use application::build::build_epub;
 pub use application::extract::{extract_epub, extract_epub_batched};
 pub use application::inspect::inspect_epub;
+pub use application::metadata::edit_metadata;
 pub use application::validate::{ValidationSummary, validate_epub};
 pub use error::MinamiError;
-pub use model::{InspectionReport, ManifestResource, NavigationEntry, SpineEntry};
+pub use model::{
+    BookMetadata, Contributor, InspectionReport, ManifestResource, MetadataEdits, NavigationEntry,
+    SpineEntry,
+};

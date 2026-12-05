@@ -3,6 +3,7 @@ mod batching;
 pub mod build;
 pub mod extract;
 pub mod inspect;
+pub mod metadata;
 mod publish;
 mod reconstruct;
 pub mod validate;

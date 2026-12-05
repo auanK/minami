@@ -4,9 +4,38 @@ use serde::Serialize;
 pub struct InspectionReport {
     pub epub_version: String,
     pub package_path: String,
+    pub metadata: BookMetadata,
     pub resources: Vec<ManifestResource>,
     pub spine: Vec<SpineEntry>,
     pub navigation: Vec<NavigationEntry>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct BookMetadata {
+    pub titles: Vec<String>,
+    pub languages: Vec<String>,
+    pub editors: Vec<String>,
+    pub contributors: Vec<Contributor>,
+    /// Literal credit lines recorded by Minami.
+    pub credits: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Contributor {
+    pub name: String,
+    /// Optional OPF role, e.g. "trl" (translator) or "ill" (illustrator).
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct MetadataEdits {
+    /// Replace the first title or add one if absent.
+    pub title: Option<String>,
+    /// Replace the first language or add one if absent.
+    pub language: Option<String>,
+    pub contributor: Option<Contributor>,
+    /// Append each distinct credit verbatim, in the supplied order.
+    pub credits: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

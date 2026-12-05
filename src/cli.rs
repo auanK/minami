@@ -5,7 +5,10 @@ use std::{
 };
 
 use clap::{Parser, Subcommand};
-use minami::{build_epub, extract_epub, extract_epub_batched, inspect_epub, validate_epub};
+use minami::{
+    Contributor, MetadataEdits, build_epub, edit_metadata, extract_epub, extract_epub_batched,
+    inspect_epub, validate_epub,
+};
 
 #[derive(Parser)]
 #[command(
@@ -31,8 +34,30 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         output: PathBuf,
     },
-    /// Inspect the package, reading order and NCX navigation as JSON.
+    /// Inspect book metadata, the package, reading order and NCX navigation as JSON.
     Inspect { file: PathBuf },
+    /// Save a new EPUB with edited book metadata.
+    #[command(group(clap::ArgGroup::new("edits").args(["title", "language", "contributor", "credits"]).required(true).multiple(true)))]
+    Metadata {
+        file: PathBuf,
+        /// Replace the first book title.
+        #[arg(long)]
+        title: Option<String>,
+        /// Replace the first book language (e.g. pt-BR).
+        #[arg(long)]
+        language: Option<String>,
+        /// Add a person or organization as a contributor.
+        #[arg(long, value_name = "NAME")]
+        contributor: Option<String>,
+        /// Contributor's OPF role, e.g. trl (translator) or ill (illustrator).
+        #[arg(long, value_name = "CODE", requires = "contributor")]
+        role: Option<String>,
+        /// Add the exact credit text to the book metadata. Repeat for multiple credits.
+        #[arg(long = "credit", value_name = "TEXT")]
+        credits: Vec<String>,
+        #[arg(long, value_name = "FILE")]
+        output: PathBuf,
+    },
     /// Extract translation input and reconstruction metadata to a new directory.
     Extract {
         file: PathBuf,
@@ -75,6 +100,27 @@ pub fn run() -> ExitCode {
             };
         }
         Command::Inspect { file } => inspect_epub(&file),
+        Command::Metadata {
+            file,
+            title,
+            language,
+            contributor,
+            role,
+            credits,
+            output,
+        } => {
+            let edits = MetadataEdits {
+                title,
+                language,
+                contributor: contributor.map(|name| Contributor { name, role }),
+                credits,
+            };
+            if let Err(error) = edit_metadata(&file, &edits, &output) {
+                eprintln!("minami: {error}");
+                return ExitCode::FAILURE;
+            }
+            return ExitCode::SUCCESS;
+        }
         Command::Extract {
             file,
             output,

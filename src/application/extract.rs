@@ -193,7 +193,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn snapshot(path: &Path) -> Result<(File, String), MinamiError> {
+pub(super) fn snapshot(path: &Path) -> Result<(File, String), MinamiError> {
     let resource = path.display().to_string();
     let mut input =
         File::open(path).map_err(|e| io_error("opening EPUB snapshot source", &resource, e))?;

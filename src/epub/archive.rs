@@ -14,7 +14,7 @@ pub(crate) const MAX_ENTRIES: usize = 4096;
 pub(crate) const MAX_ARCHIVE_BYTES: u64 = 128 * 1024 * 1024;
 pub(crate) const MAX_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
 pub(crate) const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
-const MAX_XML_BYTES: u64 = 4 * 1024 * 1024;
+pub(super) const MAX_XML_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_PATH_BYTES: usize = 1024;
 
 pub(crate) struct EpubArchive {

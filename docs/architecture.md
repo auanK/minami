@@ -26,7 +26,8 @@ model and error provide shared contracts; x holds private X serialization types
 ```
 
 - `main` starts the command-line application.
-- `cli` parses `inspect`/`extract`/`validate`/`build` arguments and presents results or errors; it does not parse XML or publish files itself.
+- `cli` handles the `inspect`, `extract`, `validate`, `build`, and `metadata` commands.
+- `application::metadata` takes a private snapshot and publishes a verified EPUB with the edited OPF as its only replacement. `epub::metadata` reads book metadata and applies edits at XML element and text boundaries.
 - `application::inspect` coordinates the EPUB readers and assembles the report.
 - `application::extract` snapshots the input, coordinates XHTML extraction and NCX section mapping, builds X data, and publishes the completed directory.
 - `application::audit` independently checks generated text, tokens, preserved spans, sections, and manifest coverage against each original lexical XHTML tree before serialization or publication. It also derives immutable validation facts: XHTML ID anchors and promoted NCX boundary markers with their ancestor chains.
@@ -133,7 +134,7 @@ ZIP metadata policy: preserve decoded names, file/directory identities (even sup
 
 ## Data Contracts
 
-- `InspectionReport` contains the EPUB version, package path, manifest resources, spine order, and navigation entries.
+- `InspectionReport` contains the EPUB version, package path, book metadata, manifest resources, spine order, and navigation entries.
 - `ManifestResource` identifies a resource by manifest ID, normalized internal path, and media type.
 - `SpineEntry` preserves each `idref` and its `linear` value in declared reading order.
 - `NavigationEntry` stores an optional NCX ID, title, document path, optional fragment, preorder position, and nesting depth.

@@ -58,6 +58,19 @@ fn build_prepared_with(
         .collect();
     // Moving the archive also releases the extraction and validated response buffers.
     let mut original = prepared.into_archive().into_zip();
+    stage_epub(&mut original, &xhtml, destination, write)
+}
+
+pub(super) fn stage_epub(
+    original: &mut ZipArchive<File>,
+    replacements: &BTreeMap<String, String>,
+    destination: &Path,
+    write: impl FnOnce(
+        &mut ZipArchive<File>,
+        &BTreeMap<String, String>,
+        &mut File,
+    ) -> Result<(), MinamiError>,
+) -> Result<(), MinamiError> {
     let stage = tempfile::Builder::new()
         .prefix(".minami-build-")
         .tempdir_in(destination.parent().unwrap_or(Path::new(".")))
@@ -74,15 +87,15 @@ fn build_prepared_with(
         .create_new(true)
         .open(&path)
         .map_err(|error| io_error("creating staged EPUB", &path.display().to_string(), error))?;
-    write(&mut original, &xhtml, &mut file)?;
+    write(original, replacements, &mut file)?;
     drop(file);
-    publish_ready(stage, &mut original, &xhtml, destination)
+    publish_ready(stage, original, replacements, destination)
 }
 
 fn publish_ready(
     stage: tempfile::TempDir,
     original: &mut ZipArchive<File>,
-    xhtml: &BTreeMap<String, String>,
+    replacements: &BTreeMap<String, String>,
     destination: &Path,
 ) -> Result<(), MinamiError> {
     let path = stage.path().join("book.epub");
@@ -93,7 +106,7 @@ fn publish_ready(
             error,
         )
     })?;
-    packaging::verify(original, xhtml, file)?;
+    packaging::verify(original, replacements, file)?;
     rename_new(&path, destination).map_err(|error| {
         io_error(
             "publishing EPUB without replacement",

@@ -172,6 +172,78 @@ fn resources(path: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 #[test]
+fn metadata_cli_records_verbatim_credits_and_contributors_once_and_preserves_the_book() {
+    let package_path = "OEBPS/content.opf";
+    let original_fields = r#"<dc:creator>Original Author</dc:creator><dc:contributor xmlns:p="http://www.idpf.org/2007/opf" p:role="trl">Original Translator</dc:contributor><dc:title id="main">First<!--keep--><![CDATA[ title]]></dc:title><dc:title>Alternate</dc:title><dc:language/><dc:language>ja</dc:language>"#;
+    let opf = OPF.replace("</metadata>", &format!("{original_fields}</metadata>"));
+    let mut files = entries();
+    replace(&mut files, package_path, &opf);
+    files.push(entry("binary.dat", [0, 0xff, 1]));
+    let original = zip_bytes_with_mimetype_ntfs_extra(files);
+    let book = Fixture::bytes(&original);
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("reviewed.epub");
+    let second = root.path().join("again.epub");
+    let edit = |input: &Path, output: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_minami"))
+            .arg("metadata")
+            .arg(input)
+            .args([
+                "--title",
+                "Revisão <1> & 2",
+                "--language",
+                "pt-BR",
+                "--contributor",
+                "Art Team",
+                "--role",
+                "ill",
+                "--credit",
+                "Cover by Art Team",
+                "--credit",
+                "Lettering & layout",
+            ])
+            .arg("--output")
+            .arg(output)
+            .output()
+            .unwrap()
+    };
+    success(&edit(&book.path, &first));
+    success(&edit(&first, &second));
+    failure(&edit(&first, &book.path));
+    assert_eq!(fs::read(&book.path).unwrap(), original);
+    let mut expected = resources(&book.path);
+    let mut actual = resources(&first);
+    assert_eq!(actual, resources(&second));
+    expected.remove(package_path).unwrap();
+    let edited = String::from_utf8(actual.remove(package_path).unwrap()).unwrap();
+    assert_eq!(actual, expected);
+    assert!(edited.contains(r#"<dc:creator>Original Author</dc:creator><dc:contributor xmlns:p="http://www.idpf.org/2007/opf" p:role="trl">Original Translator</dc:contributor>"#));
+    assert!(
+        edited.contains(r#"<dc:title id="main">Revisão &lt;1&gt; &amp; 2<!--keep--></dc:title>"#)
+    );
+    let inspected = Command::new(env!("CARGO_BIN_EXE_minami"))
+        .arg("inspect")
+        .arg(&second)
+        .output()
+        .unwrap();
+    success(&inspected);
+    let report: Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    assert_eq!(
+        report["metadata"],
+        json!({
+            "titles": ["Revisão <1> & 2", "Alternate"],
+            "languages": ["pt-BR", "ja"],
+            "editors": [],
+            "contributors": [
+                {"name": "Original Translator", "role": "trl"},
+                {"name": "Art Team", "role": "ill"}
+            ],
+            "credits": ["Cover by Art Team", "Lettering & layout"]
+        })
+    );
+}
+
+#[test]
 fn ntfs_mimetype_supports_complete_identity_round_trip() {
     let bytes = zip_bytes_with_mimetype_ntfs_extra(book_entries(
         "<p>Hello <i>world</i>.</p><p>Second paragraph.</p>",
