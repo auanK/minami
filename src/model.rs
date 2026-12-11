@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct InspectionReport {
@@ -61,4 +61,20 @@ pub struct NavigationEntry {
     pub position: usize,
     /// Zero for a direct child of navMap.
     pub depth: usize,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TocDocument {
+    #[serde(default)]
+    pub doc_title: Option<String>,
+    #[serde(default)]
+    pub entries: Vec<TocEntry>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TocEntry {
+    pub position: usize,
+    pub title: String,
 }

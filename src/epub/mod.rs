@@ -5,6 +5,7 @@ pub(crate) mod package;
 pub(crate) mod packaging;
 pub(crate) mod segments;
 pub(crate) mod xhtml;
+mod xml_edit;
 
 use roxmltree::{Document, Node, ParsingOptions};
 

@@ -33,6 +33,15 @@ Use `--credit` independently for a literal credit in any language. Repeat it to 
 
 This command takes a finished EPUB 2 as input and publishes a verified copy to a new path. It only edits the OPF. Use it after building when working from an extraction, since the extraction ID identifies the original EPUB bytes.
 
+### Editing the NCX table of contents
+
+```bash
+minami toc book.epub --export --output toc.json
+minami toc book.epub --from-json toc.json --set 0="Sumário" --title "Título do livro" --output edited-toc.epub
+```
+
+`--export` writes `doc_title` and each `navPoint` entry (`position` and `title` in zero-based preorder, matching `inspect`) as JSON to stdout or to a new `--output` file. Edit mode accepts `--from-json`, repeatable `--set POS=TITLE`, and `--title` (for NCX `docTitle`), with CLI flags overriding JSON values when combined. Like `metadata`, it edits only the NCX XML lexically, preserves all other resources, verifies the staged EPUB, and never overwrites an existing output path. Use it after `build` so the original extraction identity stays valid.
+
 To extract translation input:
 
 ```bash

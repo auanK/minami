@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     io::{self, Write},
     path::PathBuf,
     process::ExitCode,
@@ -6,8 +7,8 @@ use std::{
 
 use clap::{Parser, Subcommand};
 use minami::{
-    Contributor, MetadataEdits, build_epub, edit_metadata, extract_epub, extract_epub_batched,
-    inspect_epub, validate_epub,
+    Contributor, MetadataEdits, TocDocument, TocEntry, build_epub, edit_metadata, edit_toc,
+    export_toc, extract_epub, extract_epub_batched, inspect_epub, read_toc, validate_epub,
 };
 
 #[derive(Parser)]
@@ -79,6 +80,26 @@ enum Command {
         /// Validate only the segments selected by this X envelope.
         #[arg(long, value_name = "FILE")]
         expected_batch: Option<PathBuf>,
+    },
+    /// Export or edit the EPUB NCX table of contents (toc.ncx).
+    #[command(group(clap::ArgGroup::new("toc_action").args(["export", "from_json", "set", "title"]).required(true).multiple(true)))]
+    Toc {
+        file: PathBuf,
+        /// Export the current NCX table of contents as JSON (to stdout or --output).
+        #[arg(long, conflicts_with_all = ["from_json", "set", "title"])]
+        export: bool,
+        /// Read TOC title edits from a JSON file (same format as --export).
+        #[arg(long, value_name = "FILE", requires = "output")]
+        from_json: Option<PathBuf>,
+        /// Replace one entry title by zero-based position, e.g. --set 0="Sumário".
+        #[arg(long = "set", value_name = "POS=TITLE", requires = "output")]
+        set: Vec<String>,
+        /// Replace the NCX docTitle text.
+        #[arg(long, requires = "output")]
+        title: Option<String>,
+        /// Output path: new EPUB when editing, or new JSON file with --export.
+        #[arg(long, value_name = "FILE")]
+        output: Option<PathBuf>,
     },
 }
 
@@ -168,6 +189,16 @@ pub fn run() -> ExitCode {
                 }
             };
         }
+        Command::Toc {
+            file,
+            export,
+            from_json,
+            set,
+            title,
+            output,
+        } => {
+            return run_toc(file, export, from_json, set, title, output);
+        }
     };
     let report = match result {
         Ok(report) => report,
@@ -189,4 +220,108 @@ pub fn run() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+fn run_toc(
+    file: PathBuf,
+    export: bool,
+    from_json: Option<PathBuf>,
+    set: Vec<String>,
+    title: Option<String>,
+    output: Option<PathBuf>,
+) -> ExitCode {
+    if export {
+        if let Some(output) = output {
+            return match export_toc(&file, &output) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("minami: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        let toc = match read_toc(&file) {
+            Ok(toc) => toc,
+            Err(error) => {
+                eprintln!("minami: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let mut json = match serde_json::to_vec_pretty(&toc) {
+            Ok(json) => json,
+            Err(error) => {
+                eprintln!("minami: serializing TOC: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        json.push(b'\n');
+        if let Err(error) = io::stdout().lock().write_all(&json) {
+            eprintln!("minami: writing JSON: {error}");
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    let Some(output) = output else {
+        eprintln!("minami: --output is required when editing the table of contents");
+        return ExitCode::FAILURE;
+    };
+
+    let mut doc_title = None;
+    let mut entries = BTreeMap::new();
+    if let Some(json_path) = from_json {
+        let loaded = match minami::application::toc::load_toc_json(&json_path) {
+            Ok(doc) => doc,
+            Err(error) => {
+                eprintln!("minami: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        doc_title = loaded.doc_title;
+        for entry in loaded.entries {
+            if entries.insert(entry.position, entry.title).is_some() {
+                eprintln!(
+                    "minami: duplicate TOC position {} in '{}'",
+                    entry.position,
+                    json_path.display()
+                );
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    let mut cli_seen = BTreeMap::new();
+    for spec in set {
+        let Some((pos_str, new_title)) = spec.split_once('=') else {
+            eprintln!("minami: invalid --set '{spec}': expected POS=TITLE");
+            return ExitCode::FAILURE;
+        };
+        let Ok(position) = pos_str.parse::<usize>() else {
+            eprintln!("minami: invalid --set position '{pos_str}': expected a nonnegative integer");
+            return ExitCode::FAILURE;
+        };
+        if cli_seen.insert(position, ()).is_some() {
+            eprintln!("minami: duplicate --set for TOC position {position}");
+            return ExitCode::FAILURE;
+        }
+        entries.insert(position, new_title.to_owned());
+    }
+    if let Some(title) = title {
+        doc_title = Some(title);
+    }
+
+    let edits = TocDocument {
+        doc_title,
+        entries: entries
+            .into_iter()
+            .map(|(position, title)| TocEntry { position, title })
+            .collect(),
+    };
+    match edit_toc(&file, &edits, &output) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("minami: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }

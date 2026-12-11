@@ -6,6 +6,7 @@ pub mod inspect;
 pub mod metadata;
 mod publish;
 mod reconstruct;
+pub mod toc;
 pub mod validate;
 
 #[cfg(test)]

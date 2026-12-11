@@ -366,6 +366,228 @@ fn non_leading_mimetype_supports_complete_round_trip_and_normalizes_output() {
     );
 }
 
+#[test]
+fn toc_cli_exports_and_edits_from_json_and_set_flags_preserving_the_book() {
+    let mut files = entries();
+    files.push(entry("binary.dat", [0, 0xff, 1]));
+    let ncx_with_title = NCX.replace(
+        "<navMap>",
+        "<docTitle><text>Original Book</text></docTitle>\n <navMap>",
+    );
+    replace(&mut files, "OEBPS/toc.ncx", &ncx_with_title);
+    let mime = files.remove(0);
+    files.insert(0, entry("META-INF/", ""));
+    files.insert(2, mime);
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for file in files {
+        if file.name == "META-INF/" {
+            writer
+                .add_directory(file.name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+        } else {
+            writer
+                .start_file(
+                    file.name,
+                    zip::write::SimpleFileOptions::default().compression_method(file.compression),
+                )
+                .unwrap();
+            writer.write_all(&file.data).unwrap();
+        }
+    }
+    let original_bytes = writer.finish().unwrap().into_inner();
+    let book = Fixture::bytes(&original_bytes);
+    let original_resources = resources(&book.path);
+    let root = tempfile::tempdir().unwrap();
+
+    // 1. Export to stdout and to a new JSON file (never overwriting existing file).
+    let exported_stdout = Command::new(env!("CARGO_BIN_EXE_minami"))
+        .args(["toc"])
+        .arg(&book.path)
+        .arg("--export")
+        .output()
+        .unwrap();
+    success(&exported_stdout);
+    let exported: Value = serde_json::from_slice(&exported_stdout.stdout).unwrap();
+    assert_eq!(
+        exported,
+        json!({
+            "doc_title": "Original Book",
+            "entries": [
+                {"position": 0, "title": "First"},
+                {"position": 1, "title": "Second"},
+                {"position": 2, "title": "Third"}
+            ]
+        })
+    );
+
+    let toc_json = root.path().join("toc.json");
+    success(
+        &Command::new(env!("CARGO_BIN_EXE_minami"))
+            .args(["toc"])
+            .arg(&book.path)
+            .arg("--export")
+            .arg("--output")
+            .arg(&toc_json)
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(read_json(&toc_json), exported);
+    failure(
+        &Command::new(env!("CARGO_BIN_EXE_minami"))
+            .args(["toc"])
+            .arg(&book.path)
+            .arg("--export")
+            .arg("--output")
+            .arg(&toc_json)
+            .output()
+            .unwrap(),
+    );
+
+    // 2. Edit via --from-json combined with --set (override) and --title (override).
+    let edited_json = root.path().join("toc-edited.json");
+    fs::write(
+        &edited_json,
+        serde_json::to_vec_pretty(&json!({
+            "doc_title": "Título JSON",
+            "entries": [
+                {"position": 0, "title": "Primeiro Capítulo"},
+                {"position": 1, "title": "Subcapítulo & Notas"},
+                {"position": 2, "title": "Será Sobrescrito"}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let out_epub = root.path().join("toc-edited.epub");
+    success(
+        &Command::new(env!("CARGO_BIN_EXE_minami"))
+            .args(["toc"])
+            .arg(&book.path)
+            .arg("--from-json")
+            .arg(&edited_json)
+            .args(["--set", "2=Terceiro <Override> = 3"])
+            .args(["--title", "Livro & Cia"])
+            .arg("--output")
+            .arg(&out_epub)
+            .output()
+            .unwrap(),
+    );
+
+    assert_eq!(fs::read(&book.path).unwrap(), original_bytes);
+    let mut expected = original_resources;
+    let mut actual = resources(&out_epub);
+    expected.remove("OEBPS/toc.ncx").unwrap();
+    let edited_ncx = String::from_utf8(actual.remove("OEBPS/toc.ncx").unwrap()).unwrap();
+    assert_eq!(actual, expected);
+    assert!(edited_ncx.contains("<docTitle><text>Livro &amp; Cia</text></docTitle>"));
+    assert!(edited_ncx.contains("Terceiro &lt;Override&gt; = 3"));
+
+    // Output EPUB normalizes mimetype to physical offset 0.
+    let mut out_zip = ZipArchive::new(File::open(&out_epub).unwrap()).unwrap();
+    let mime = out_zip.by_index(0).unwrap();
+    assert_eq!(mime.name().unwrap(), "mimetype");
+    assert_eq!(mime.header_start(), 0);
+    assert_eq!(mime.compression(), CompressionMethod::Stored);
+    drop(mime);
+    drop(out_zip);
+
+    let report = minami::inspect_epub(&out_epub).unwrap();
+    let titles: Vec<_> = report.navigation.iter().map(|n| n.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Primeiro Capítulo",
+            "Subcapítulo & Notas",
+            "Terceiro <Override> = 3"
+        ]
+    );
+    let reexported = Command::new(env!("CARGO_BIN_EXE_minami"))
+        .args(["toc"])
+        .arg(&out_epub)
+        .arg("--export")
+        .output()
+        .unwrap();
+    success(&reexported);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&reexported.stdout).unwrap(),
+        json!({
+            "doc_title": "Livro & Cia",
+            "entries": [
+                {"position": 0, "title": "Primeiro Capítulo"},
+                {"position": 1, "title": "Subcapítulo & Notas"},
+                {"position": 2, "title": "Terceiro <Override> = 3"}
+            ]
+        })
+    );
+
+    // 3. Error cases: invalid flags, malformed/duplicate --set, bad JSON, out-of-range, existing output.
+    let bad_json = root.path().join("bad.json");
+    fs::write(&bad_json, r#"{"unknown": 1}"#).unwrap();
+    let dup_json = root.path().join("dup.json");
+    fs::write(
+        &dup_json,
+        r#"{"entries": [{"position": 0, "title": "A"}, {"position": 0, "title": "B"}]}"#,
+    )
+    .unwrap();
+    let unused_out = root.path().join("never-created.epub");
+
+    for args in [
+        vec!["--set", "0=A"],
+        vec!["--export", "--set", "0=A"],
+        vec![
+            "--set",
+            "missing-equals",
+            "--output",
+            unused_out.to_str().unwrap(),
+        ],
+        vec![
+            "--set",
+            "abc=Title",
+            "--output",
+            unused_out.to_str().unwrap(),
+        ],
+        vec![
+            "--set",
+            "0=A",
+            "--set",
+            "0=B",
+            "--output",
+            unused_out.to_str().unwrap(),
+        ],
+        vec!["--set", "99=Out", "--output", unused_out.to_str().unwrap()],
+        vec!["--set", "0=   ", "--output", unused_out.to_str().unwrap()],
+        vec![
+            "--from-json",
+            bad_json.to_str().unwrap(),
+            "--output",
+            unused_out.to_str().unwrap(),
+        ],
+        vec![
+            "--from-json",
+            dup_json.to_str().unwrap(),
+            "--output",
+            unused_out.to_str().unwrap(),
+        ],
+        vec![
+            "--set",
+            "0=NoOverwrite",
+            "--output",
+            out_epub.to_str().unwrap(),
+        ],
+    ] {
+        failure(
+            &Command::new(env!("CARGO_BIN_EXE_minami"))
+                .arg("toc")
+                .arg(&book.path)
+                .args(args)
+                .output()
+                .unwrap(),
+        );
+    }
+    assert!(!unused_out.exists());
+}
+
 fn m23_entries() -> Vec<Entry> {
     let mut files = asset_entries();
     replace(

@@ -1,11 +1,13 @@
-use std::{collections::BTreeSet, ops::Range};
+use std::collections::BTreeSet;
 
 use roxmltree::Node;
-use xmlparser::{Token, Tokenizer};
 
 use super::{
-    OPF_NS, ambiguous, archive::MAX_XML_BYTES, child, invalid, parse_xml, unsupported,
+    OPF_NS, ambiguous,
+    archive::MAX_XML_BYTES,
+    child, invalid, parse_xml, unsupported,
     xhtml::xml_char,
+    xml_edit::{append, apply_edits, escaped, replace_text, text, xml_limit},
 };
 use crate::{BookMetadata, Contributor, MetadataEdits, MinamiError};
 
@@ -15,13 +17,6 @@ const LEGACY_CREDIT: &str = "minami:review-credit";
 
 fn opf_child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
     node.children().find(|n| n.has_tag_name((OPF_NS, name)))
-}
-
-fn text(node: Node<'_, '_>) -> String {
-    node.children()
-        .filter(Node::is_text)
-        .filter_map(|n| n.text())
-        .collect()
 }
 
 fn credit_values<'a>(metadata: Node<'a, '_>) -> impl Iterator<Item = &'a str> {
@@ -63,77 +58,6 @@ pub(super) fn read(root: Node<'_, '_>) -> BookMetadata {
         result.credits = credit_values(metadata).map(str::to_owned).collect();
     }
     result
-}
-
-fn escaped(value: &str) -> String {
-    let mut xml = String::new();
-    for c in value.chars() {
-        match c {
-            '&' => xml.push_str("&amp;"),
-            '<' => xml.push_str("&lt;"),
-            '>' => xml.push_str("&gt;"),
-            '"' => xml.push_str("&quot;"),
-            '\t' => xml.push_str("&#9;"),
-            '\n' => xml.push_str("&#10;"),
-            '\r' => xml.push_str("&#13;"),
-            _ => xml.push(c),
-        }
-    }
-    xml
-}
-
-type Edit = (Range<usize>, String);
-
-// Only splice at parsed element boundaries, retaining the original qualified name and attributes.
-fn append(source: &str, node: Node<'_, '_>, content: String, edits: &mut Vec<Edit>) {
-    if content.is_empty() {
-        return;
-    }
-    let range = node.range();
-    let element = &source[range.clone()];
-    if element.ends_with("/>") {
-        let name = element[1..]
-            .split([' ', '\t', '\r', '\n', '/'])
-            .next()
-            .unwrap();
-        edits.push((range.end - 2..range.end, format!(">{content}</{name}>")));
-    } else {
-        let close = range.start
-            + element
-                .rfind("</")
-                .expect("parsed element has a closing tag");
-        edits.push((close..close, content));
-    }
-}
-
-fn replace_text(
-    source: &str,
-    field: Node<'_, '_>,
-    value: &str,
-    path: &str,
-    edits: &mut Vec<Edit>,
-) -> Result<(), MinamiError> {
-    if field.children().any(|n| n.is_element()) {
-        return Err(unsupported(
-            path,
-            format!("nested elements in {}", field.tag_name().name()),
-        ));
-    }
-    if text(field) == value {
-        return Ok(());
-    }
-    // The XML tree merges adjacent text and CDATA. Lexical tokens preserve comments and PIs.
-    let mut replacement = Some(escaped(value));
-    for token in Tokenizer::from_fragment(source, field.range()) {
-        let token = token.map_err(|e| invalid(path, e.to_string()))?;
-        if matches!(token, Token::Text { .. } | Token::Cdata { .. }) {
-            edits.push((token.span().range(), replacement.take().unwrap_or_default()));
-        }
-    }
-    if let Some(value) = replacement {
-        append(source, field, value, edits);
-    }
-    Ok(())
 }
 
 fn validate_edits(options: &MetadataEdits, path: &str) -> Result<(), MinamiError> {
@@ -301,32 +225,6 @@ pub(crate) fn edit(
         ));
     }
     apply_edits(source, edits, path)
-}
-
-fn apply_edits(source: &str, mut edits: Vec<Edit>, path: &str) -> Result<String, MinamiError> {
-    edits.sort_by_key(|(range, _)| range.start);
-    let length = edits.iter().fold(source.len(), |size, (range, contents)| {
-        size - range.len() + contents.len()
-    });
-    if length as u64 > MAX_XML_BYTES {
-        return Err(xml_limit(path));
-    }
-    let mut output = String::with_capacity(length);
-    let mut offset = 0;
-    for (range, contents) in edits {
-        output.push_str(&source[offset..range.start]);
-        output.push_str(&contents);
-        offset = range.end;
-    }
-    output.push_str(&source[offset..]);
-    Ok(output)
-}
-
-fn xml_limit(path: &str) -> MinamiError {
-    MinamiError::LimitExceeded {
-        resource: path.into(),
-        limit: "4 MiB per structural XML",
-    }
 }
 
 #[cfg(test)]
