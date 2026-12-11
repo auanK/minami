@@ -190,11 +190,8 @@ pub(crate) fn from_file(mut file: File, resource: &str) -> Result<EpubArchive, M
     let mime = zip
         .by_index_raw(mime_index)
         .map_err(|e| zip_error("mimetype", e))?;
-    if mime.header_start() != 0 || mime.compression() != CompressionMethod::Stored {
-        return Err(invalid(
-            "mimetype",
-            "must be the first physical entry, uncompressed",
-        ));
+    if mime.compression() != CompressionMethod::Stored {
+        return Err(invalid("mimetype", "must be uncompressed"));
     }
     drop(mime);
     let mut archive = EpubArchive {

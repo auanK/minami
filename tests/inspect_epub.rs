@@ -122,12 +122,11 @@ fn ins07_invalid_container() {
         inspect_epub(&corrupt.path),
         Err(MinamiError::InvalidZip { .. })
     ));
-    for mode in 0..4 {
+    for mode in 0..3 {
         let mut files = entries();
         match mode {
             0 => replace(&mut files, "mimetype", "application/epub+zip\n"),
             1 => files[0].compression = zip::CompressionMethod::Deflated,
-            2 => files.swap(0, 1),
             _ => {
                 files.remove(0);
             }
@@ -658,6 +657,51 @@ fn malformed_and_zip64_mimetype_local_extra_fields_are_rejected() {
         inspect_epub(&book.path),
         Err(MinamiError::Unsupported { resource, .. }) if resource == "mimetype"
     ));
+}
+
+#[test]
+fn non_leading_mimetype_is_accepted() {
+    let mut files = entries();
+    let mime = files.remove(0);
+    files.insert(0, entry("META-INF/", ""));
+    files.insert(2, mime);
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for file in files {
+        if file.name == "META-INF/" {
+            writer
+                .add_directory(file.name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+        } else {
+            writer
+                .start_file(
+                    file.name,
+                    zip::write::SimpleFileOptions::default().compression_method(file.compression),
+                )
+                .unwrap();
+            std::io::Write::write_all(&mut writer, &file.data).unwrap();
+        }
+    }
+    let bytes = writer.finish().unwrap().into_inner();
+    let mut zip = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    assert!(zip.by_name("mimetype").unwrap().header_start() > 0);
+    drop(zip);
+
+    let book = Fixture::bytes(&bytes);
+    assert_eq!(inspect_epub(&book.path).unwrap().epub_version, "2.0");
+
+    for mode in 0..2 {
+        let mut files = entries();
+        files.swap(0, 1);
+        match mode {
+            0 => files[1].compression = zip::CompressionMethod::Deflated,
+            _ => replace(&mut files, "mimetype", "application/epub+zip\n"),
+        }
+        let invalid = Fixture::new(files);
+        assert!(matches!(
+            inspect_epub(&invalid.path),
+            Err(MinamiError::InvalidReference { .. })
+        ));
+    }
 }
 
 #[test]

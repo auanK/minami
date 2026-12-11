@@ -92,7 +92,7 @@ fn write_entries(
     let mime = original
         .index_for_name("mimetype")
         .ok_or_else(|| invalid("snapshot", "missing mimetype"))?;
-    // The central directory may list mimetype later even when its physical header is first.
+    // The central directory or physical ZIP layout may list mimetype later; always write it first.
     for index in std::iter::once(mime).chain((0..original.len()).filter(|index| *index != mime)) {
         let mut entry = original
             .by_index(index)
@@ -149,6 +149,19 @@ pub(crate) fn verify(
     let package = package::parse(&mut rebuilt, &package_path)?;
     navigation::parse(&mut rebuilt, &package.ncx_path, &package.resources)?;
     let mut rebuilt = rebuilt.into_zip();
+    let mime = rebuilt
+        .by_index_raw(0)
+        .map_err(|error| zip_error("mimetype", error))?;
+    if mime.name().map_err(|error| zip_error("mimetype", error))? != "mimetype"
+        || mime.header_start() != 0
+        || mime.compression() != zip::CompressionMethod::Stored
+    {
+        return Err(invalid(
+            "mimetype",
+            "staged EPUB must place mimetype as the first physical entry, uncompressed",
+        ));
+    }
+    drop(mime);
     if original.len() != rebuilt.len() {
         return Err(invalid(
             "staged EPUB verification",

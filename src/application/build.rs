@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn bld53_independent_verification_rejects_corrupted_or_wrong_staged_resources() {
-        for variant in 0..11 {
+        for variant in 0..12 {
             let (_book, root, prepared) = prepared();
             let xhtml = reconstruct_prepared(&prepared)
                 .unwrap()
@@ -229,6 +229,7 @@ mod tests {
                 5 => files.last_mut().unwrap().name = "unexpected.bin".into(),
                 6 => files.retain(|entry| entry.name != BODY),
                 7 => files.push(entry("unexpected.bin", [1])),
+                11 => files.swap(0, 1),
                 _ => {}
             }
             let mut bytes = if variant == 8 {

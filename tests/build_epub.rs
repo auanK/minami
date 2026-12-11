@@ -275,6 +275,97 @@ fn ntfs_mimetype_supports_complete_identity_round_trip() {
     assert_eq!(fs::read(&case.book.path).unwrap(), bytes);
 }
 
+#[test]
+fn non_leading_mimetype_supports_complete_round_trip_and_normalizes_output() {
+    let mut files = book_entries("<p>Hello <i>world</i>.</p><p>Second paragraph.</p>");
+    let mime = files.remove(0);
+    files.insert(0, entry("META-INF/", ""));
+    files.insert(2, mime);
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for file in files {
+        if file.name == "META-INF/" {
+            writer
+                .add_directory(file.name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+        } else {
+            writer
+                .start_file(
+                    file.name,
+                    zip::write::SimpleFileOptions::default().compression_method(file.compression),
+                )
+                .unwrap();
+            writer.write_all(&file.data).unwrap();
+        }
+    }
+    let bytes = writer.finish().unwrap().into_inner();
+    let mut input_zip = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    assert!(input_zip.by_name("mimetype").unwrap().header_start() > 0);
+    drop(input_zip);
+
+    let case = Case::from_book(Fixture::bytes(&bytes));
+    let original_resources = resources(&case.book.path);
+
+    let translations = [case.source()];
+    success(&validate(
+        &case.book.path,
+        &case.control(),
+        &translations,
+        None,
+    ));
+    success(&case.build(&translations));
+
+    let built_bytes = fs::read(case.output()).unwrap();
+    let mut output_zip = ZipArchive::new(Cursor::new(&built_bytes)).unwrap();
+    let mime = output_zip.by_index(0).unwrap();
+    assert_eq!(mime.name().unwrap(), "mimetype");
+    assert_eq!(mime.header_start(), 0);
+    assert_eq!(mime.data_start(), Some(38));
+    assert_eq!(mime.compression(), CompressionMethod::Stored);
+    drop(mime);
+    drop(output_zip);
+    assert_eq!(&built_bytes[28..30], &[0, 0]);
+    assert_eq!(
+        minami::inspect_epub(&case.output()).unwrap().epub_version,
+        "2.0"
+    );
+    assert_eq!(resources(&case.output()), original_resources);
+    assert_eq!(fs::read(&case.book.path).unwrap(), bytes);
+
+    let meta_output = case.root.path().join("meta.epub");
+    success(
+        &Command::new(env!("CARGO_BIN_EXE_minami"))
+            .arg("metadata")
+            .arg(&case.book.path)
+            .args(["--language", "pt-BR"])
+            .arg("--output")
+            .arg(&meta_output)
+            .output()
+            .unwrap(),
+    );
+    let mut meta_zip = ZipArchive::new(File::open(&meta_output).unwrap()).unwrap();
+    let meta_mime = meta_zip.by_index(0).unwrap();
+    assert_eq!(meta_mime.name().unwrap(), "mimetype");
+    assert_eq!(meta_mime.header_start(), 0);
+    assert_eq!(meta_mime.compression(), CompressionMethod::Stored);
+    drop(meta_mime);
+    drop(meta_zip);
+    let mut expected = original_resources;
+    let mut actual = resources(&meta_output);
+    let opf = String::from_utf8(actual.remove("OEBPS/content.opf").unwrap()).unwrap();
+    expected.remove("OEBPS/content.opf").unwrap();
+    assert_eq!(actual, expected);
+    assert!(opf.contains(
+        "<dc:language xmlns:dc=\"http://purl.org/dc/elements/1.1/\">pt-BR</dc:language>"
+    ));
+    assert_eq!(
+        minami::inspect_epub(&meta_output)
+            .unwrap()
+            .metadata
+            .languages,
+        ["pt-BR"]
+    );
+}
+
 fn m23_entries() -> Vec<Entry> {
     let mut files = asset_entries();
     replace(
