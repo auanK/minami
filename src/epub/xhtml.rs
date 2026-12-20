@@ -287,10 +287,10 @@ pub(crate) fn parse(source: &str, path: &str) -> Result<Document, MinamiError> {
             } => {
                 nbsp = name.as_str() == "html"
                     && matches!(external_id, Some(ExternalId::Public(public, system)) if public.as_str() == "-//W3C//DTD XHTML 1.1//EN" && matches!(system.as_str(), "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd" | "https://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd"));
-                if !nbsp {
+                if !nbsp && !(name.as_str() == "html" && external_id.is_none()) {
                     return Err(super::unsupported(
                         path,
-                        "DOCTYPE is not the supported XHTML 1.1 declaration",
+                        "DOCTYPE is not a supported HTML5 or XHTML 1.1 declaration",
                     ));
                 }
             }

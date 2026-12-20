@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use roxmltree::Node;
 
@@ -30,8 +30,36 @@ fn credit_values<'a>(metadata: Node<'a, '_>) -> impl Iterator<Item = &'a str> {
         .filter_map(|n| n.attribute("content"))
 }
 
+fn roles<'a>(root: Node<'a, '_>) -> BTreeMap<&'a str, &'a str> {
+    let mut result = BTreeMap::new();
+    if root.attribute("version") == Some("3.0")
+        && let Some(metadata) = opf_child(root, "metadata")
+    {
+        for meta in metadata
+            .children()
+            .filter(|n| n.has_tag_name((OPF_NS, "meta")))
+        {
+            if meta.attribute("property") == Some("role")
+                && let Some(id) = meta.attribute("refines").and_then(|v| v.strip_prefix('#'))
+                && let Some(value) = meta.text()
+            {
+                result.entry(id).or_insert(value.trim());
+            }
+        }
+    }
+    result
+}
+
+fn role<'a>(field: Node<'a, '_>, roles: &BTreeMap<&str, &'a str>) -> Option<&'a str> {
+    field
+        .attribute("id")
+        .and_then(|id| roles.get(id).copied())
+        .or_else(|| field.attribute((OPF_NS, "role")))
+}
+
 pub(super) fn read(root: Node<'_, '_>) -> BookMetadata {
     let mut result = BookMetadata::default();
+    let roles = roles(root);
     if let Some(metadata) = opf_child(root, "metadata") {
         let dc = opf_child(metadata, "dc-metadata").unwrap_or(metadata);
         for field in dc.children().filter(Node::is_element) {
@@ -41,7 +69,7 @@ pub(super) fn read(root: Node<'_, '_>) -> BookMetadata {
                 result.languages.push(text(field));
             } else if field.has_tag_name((DC, "contributor")) {
                 let name = text(field);
-                let role = field.attribute((OPF_NS, "role"));
+                let role = role(field, &roles);
                 if role == Some("edt") {
                     result.editors.push(name.clone());
                 }
@@ -49,9 +77,7 @@ pub(super) fn read(root: Node<'_, '_>) -> BookMetadata {
                     name,
                     role: role.map(str::to_owned),
                 });
-            } else if field.has_tag_name((DC, "creator"))
-                && field.attribute((OPF_NS, "role")) == Some("edt")
-            {
+            } else if field.has_tag_name((DC, "creator")) && role(field, &roles) == Some("edt") {
                 result.editors.push(text(field));
             }
         }
@@ -138,8 +164,10 @@ pub(crate) fn edit(
     validate_edits(options, path)?;
     let doc = parse_xml(source, path)?;
     let root = doc.root_element();
-    if !root.has_tag_name((OPF_NS, "package")) || root.attribute("version") != Some("2.0") {
-        return Err(unsupported(path, "expected an EPUB 2.0 package"));
+    if !root.has_tag_name((OPF_NS, "package"))
+        || !matches!(root.attribute("version"), Some("2.0" | "3.0"))
+    {
+        return Err(unsupported(path, "expected an EPUB 2.0 or 3.0 package"));
     }
     let mut blocks = root
         .children()
@@ -167,14 +195,31 @@ pub(crate) fn edit(
     }
     if let Some(person) = &options.contributor {
         let name = person.name.trim();
+        let roles = roles(root);
         let exists = dc_parent.is_some_and(|parent| {
             parent.children().any(|field| {
                 field.has_tag_name((DC, "contributor"))
-                    && field.attribute((OPF_NS, "role")) == person.role.as_deref()
+                    && role(field, &roles) == person.role.as_deref()
                     && text(field).trim() == name
             })
         });
-        if !exists {
+        if !exists
+            && root.attribute("version") == Some("3.0")
+            && let Some(code) = &person.role
+        {
+            let ids: BTreeSet<_> = root
+                .descendants()
+                .filter_map(|n| n.attribute("id"))
+                .collect();
+            let id = (1..)
+                .map(|i| format!("minami-contributor-{i}"))
+                .find(|id| !ids.contains(id.as_str()))
+                .unwrap();
+            dc.push_str(&format!(
+                "<dc:contributor xmlns:dc=\"{DC}\" id=\"{id}\">{}</dc:contributor><meta xmlns=\"{OPF_NS}\" refines=\"#{id}\" property=\"role\" scheme=\"marc:relators\">{}</meta>",
+                escaped(name),escaped(code)
+            ));
+        } else if !exists {
             let role = person
                 .role
                 .as_deref()

@@ -17,15 +17,15 @@ use crate::{
 
 const MAX_TOC_JSON_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Read the NCX table of contents (`docTitle` and `navPoint` entries in preorder).
+/// Read the table of contents (NCX or XHTML links in preorder).
 pub fn read_toc(path: &Path) -> Result<TocDocument, MinamiError> {
     let mut archive = archive::open(path)?;
     let package_path = package::locate(&mut archive)?;
     let package = package::parse(&mut archive, &package_path)?;
-    navigation::read_toc(&mut archive, &package.ncx_path, &package.resources)
+    navigation::read_toc(&mut archive, &package)
 }
 
-/// Export the NCX table of contents as pretty UTF-8 JSON to a new file without overwriting.
+/// Export the table of contents as pretty UTF-8 JSON to a new file without overwriting.
 pub fn export_toc(path: &Path, output: &Path) -> Result<(), MinamiError> {
     let destination = output_destination(output)?;
     let toc = read_toc(path)?;
@@ -94,19 +94,19 @@ pub fn load_toc_json(path: &Path) -> Result<TocDocument, MinamiError> {
     serde_json::from_slice(&bytes).map_err(|e| crate::epub::invalid(&resource, e.to_string()))
 }
 
-/// Write a new EPUB with edited NCX table of contents titles and verify every resource.
+/// Write a new EPUB with edited table of contents titles and verify every resource.
 pub fn edit_toc(original: &Path, edits: &TocDocument, output: &Path) -> Result<(), MinamiError> {
     let destination = output_destination(output)?;
     let (file, _) = snapshot(original)?;
     let mut archive = archive::from_file(file, &original.display().to_string())?;
     let package_path = package::locate(&mut archive)?;
     let package = package::parse(&mut archive, &package_path)?;
-    navigation::parse(&mut archive, &package.ncx_path, &package.resources)?;
-    let source = archive.read_xml(&package.ncx_path)?;
-    let edited = navigation::edit(&source, &package.ncx_path, edits)?;
+    navigation::parse(&mut archive, &package)?;
+    let source = archive.read_xml(&package.navigation_path)?;
+    let edited = navigation::edit(&source, &package.navigation_path, edits)?;
     stage_epub(
         &mut archive.into_zip(),
-        &BTreeMap::from([(package.ncx_path, edited)]),
+        &BTreeMap::from([(package.navigation_path, edited)]),
         &destination,
         packaging::write,
     )

@@ -3,7 +3,7 @@ name = "minami"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-description = "EPUB 2 inspection and content extraction for external translation"
+description = "EPUB 2 and 3 inspection and content extraction for external translation"
 
 [dependencies]
 clap = { version = "4.6.7", features = ["derive"] }

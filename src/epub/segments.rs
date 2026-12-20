@@ -101,8 +101,10 @@ fn analyze(
                 ));
             } else {
                 match e.name.as_str() {
-                    "body" | "div" | "center" | "blockquote" | "p" | "h1" | "h2" | "h3" | "h4"
-                    | "h5" | "h6" | "li" | "dt" | "dd" | "td" | "th" | "caption" => Class::Flow,
+                    "body" | "section" | "nav" | "article" | "aside" | "main" | "header"
+                    | "footer" | "figure" | "figcaption" | "address" | "div" | "center"
+                    | "blockquote" | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li"
+                    | "dt" | "dd" | "td" | "th" | "caption" => Class::Flow,
                     "ol" | "ul" | "dl" | "table" | "thead" | "tbody" | "tfoot" | "tr"
                     | "colgroup" => Class::Structural,
                     name if crate::x::is_inline_element(name) => {
@@ -112,7 +114,7 @@ fn analyze(
                             Class::Inline
                         }
                     }
-                    "img" | "br" | "hr" | "col" => {
+                    "img" | "br" | "wbr" | "hr" | "col" => {
                         if !node.children.is_empty() {
                             return Err(super::unsupported(
                                 path,

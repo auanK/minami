@@ -7,16 +7,52 @@ use super::{
     xhtml::xml_char,
     xml_edit::{apply_edits, escaped, replace_text, text, xml_limit},
 };
-use crate::{ManifestResource, MinamiError, NavigationEntry, TocDocument, TocEntry};
+use crate::{MinamiError, NavigationEntry, TocDocument, TocEntry};
+
+mod nav;
+
+fn resolve_target(
+    archive: &mut EpubArchive,
+    path: &str,
+    src: &str,
+    by_path: &BTreeMap<&str, &str>,
+) -> Result<(String, Option<String>), MinamiError> {
+    let (target, fragment) = resolve(path, src)?;
+    match by_path.get(target.as_str()) {
+        None => {
+            return Err(invalid(
+                path,
+                format!("navigation target is not in manifest: {target}"),
+            ));
+        }
+        Some(&XHTML) => {}
+        Some(media_type) => {
+            return Err(unsupported(
+                path,
+                format!("navigation target {target} has media type {media_type}"),
+            ));
+        }
+    }
+    archive.verify(&target)?;
+    Ok((target, fragment))
+}
 
 pub(crate) fn parse(
     archive: &mut EpubArchive,
-    path: &str,
-    resources: &[ManifestResource],
+    package: &super::package::Package,
 ) -> Result<Vec<NavigationEntry>, MinamiError> {
+    let path = &package.navigation_path;
+    let resources = &package.resources;
     let text = archive.read_xml(path)?;
     let doc = parse_xml(&text, path)?;
     let root = doc.root_element();
+    let by_path: BTreeMap<_, _> = resources
+        .iter()
+        .map(|r| (r.path.as_str(), r.media_type.as_str()))
+        .collect();
+    if package.version == "3.0" {
+        return nav::parse(root, path, archive, &by_path);
+    }
     if !root.has_tag_name((NCX_NS, "ncx")) {
         return Err(invalid(path, "expected NCX root and namespace"));
     }
@@ -24,10 +60,6 @@ pub(crate) fn parse(
         return Err(unsupported(path, "NCX version other than 2005-1"));
     }
     let nav_map = child(root, NCX_NS, "navMap", path)?;
-    let by_path: BTreeMap<_, _> = resources
-        .iter()
-        .map(|r| (r.path.as_str(), r.media_type.as_str()))
-        .collect();
     let mut ids = BTreeSet::new();
     let mut navigation = Vec::new();
     for node in nav_map.descendants().filter(|n| n.is_element()) {
@@ -93,23 +125,7 @@ pub(crate) fn parse(
         }
         let content = child(node, NCX_NS, "content", path)?;
         let src = attribute(content, "src", path)?;
-        let (target, fragment) = resolve(path, src)?;
-        match by_path.get(target.as_str()) {
-            None => {
-                return Err(invalid(
-                    path,
-                    format!("NCX target is not in manifest: {target}"),
-                ));
-            }
-            Some(&XHTML) => {}
-            Some(media_type) => {
-                return Err(unsupported(
-                    path,
-                    format!("NCX target {target} has media type {media_type}"),
-                ));
-            }
-        }
-        archive.verify(&target)?;
+        let (target, fragment) = resolve_target(archive, path, src, &by_path)?;
         navigation.push(NavigationEntry {
             id: id.map(str::to_owned),
             title: title.trim().into(),
@@ -127,26 +143,29 @@ pub(crate) fn parse(
 
 pub(crate) fn read_toc(
     archive: &mut EpubArchive,
-    path: &str,
-    resources: &[ManifestResource],
+    package: &super::package::Package,
 ) -> Result<TocDocument, MinamiError> {
-    let navigation = parse(archive, path, resources)?;
+    let path = &package.navigation_path;
+    let navigation = parse(archive, package)?;
     let source = archive.read_xml(path)?;
     let doc = parse_xml(&source, path)?;
     let root = doc.root_element();
-    let doc_title = root
-        .children()
-        .find(|n| n.has_tag_name((NCX_NS, "docTitle")))
-        .and_then(|dt| dt.children().find(|n| n.has_tag_name((NCX_NS, "text"))))
-        .map(|node| {
-            let value: String = node
-                .descendants()
-                .filter(|n| n.is_text())
-                .filter_map(|n| n.text())
-                .collect();
-            value.trim().to_owned()
-        })
-        .filter(|value| !value.is_empty());
+    let doc_title = if package.version == "3.0" {
+        nav::title(root).map(nav::label).filter(|s| !s.is_empty())
+    } else {
+        root.children()
+            .find(|n| n.has_tag_name((NCX_NS, "docTitle")))
+            .and_then(|dt| dt.children().find(|n| n.has_tag_name((NCX_NS, "text"))))
+            .map(|node| {
+                let value: String = node
+                    .descendants()
+                    .filter(|n| n.is_text())
+                    .filter_map(|n| n.text())
+                    .collect();
+                value.trim().to_owned()
+            })
+            .filter(|value| !value.is_empty())
+    };
     let entries = navigation
         .into_iter()
         .map(|entry| TocEntry {
@@ -196,6 +215,9 @@ pub(crate) fn edit(source: &str, path: &str, edits: &TocDocument) -> Result<Stri
 
     let doc = parse_xml(source, path)?;
     let root = doc.root_element();
+    if root.has_tag_name((super::xhtml::XHTML_NS, "html")) {
+        return nav::edit(source, root, path, edits.doc_title.as_deref(), by_position);
+    }
     if !root.has_tag_name((NCX_NS, "ncx")) {
         return Err(invalid(path, "expected NCX root and namespace"));
     }

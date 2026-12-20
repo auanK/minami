@@ -15,7 +15,7 @@ use minami::{
 #[command(
     name = "minami",
     version,
-    about = "Inspect, extract, validate, and build EPUB 2 books with external translations"
+    about = "Inspect, extract, validate, and build EPUB 2 and 3 books with external translations"
 )]
 struct Args {
     #[command(subcommand)]
@@ -35,7 +35,7 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         output: PathBuf,
     },
-    /// Inspect book metadata, the package, reading order and NCX navigation as JSON.
+    /// Inspect book metadata, the package, reading order and navigation as JSON.
     Inspect { file: PathBuf },
     /// Save a new EPUB with edited book metadata.
     #[command(group(clap::ArgGroup::new("edits").args(["title", "language", "contributor", "credits"]).required(true).multiple(true)))]
@@ -81,11 +81,11 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         expected_batch: Option<PathBuf>,
     },
-    /// Export or edit the EPUB NCX table of contents (toc.ncx).
+    /// Export or edit the EPUB table of contents (NCX or XHTML).
     #[command(group(clap::ArgGroup::new("toc_action").args(["export", "from_json", "set", "title"]).required(true).multiple(true)))]
     Toc {
         file: PathBuf,
-        /// Export the current NCX table of contents as JSON (to stdout or --output).
+        /// Export the current table of contents as JSON (to stdout or --output).
         #[arg(long, conflicts_with_all = ["from_json", "set", "title"])]
         export: bool,
         /// Read TOC title edits from a JSON file (same format as --export).
@@ -94,7 +94,7 @@ enum Command {
         /// Replace one entry title by zero-based position, e.g. --set 0="Sumário".
         #[arg(long = "set", value_name = "POS=TITLE", requires = "output")]
         set: Vec<String>,
-        /// Replace the NCX docTitle text.
+        /// Replace the NCX docTitle or XHTML navigation document title.
         #[arg(long, requires = "output")]
         title: Option<String>,
         /// Output path: new EPUB when editing, or new JSON file with --export.

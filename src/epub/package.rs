@@ -12,7 +12,7 @@ pub(crate) struct Package {
     pub metadata: BookMetadata,
     pub resources: Vec<ManifestResource>,
     pub spine: Vec<SpineEntry>,
-    pub ncx_path: String,
+    pub navigation_path: String,
 }
 
 pub(crate) fn locate(archive: &mut EpubArchive) -> Result<String, MinamiError> {
@@ -54,13 +54,14 @@ pub(crate) fn parse(archive: &mut EpubArchive, path: &str) -> Result<Package, Mi
         return Err(invalid(path, "expected OPF package root and namespace"));
     }
     let version = attribute(root, "version", path)?;
-    if version != "2.0" {
+    if !matches!(version, "2.0" | "3.0") {
         return Err(unsupported(
             path,
-            format!("EPUB version {version}; expected 2.0"),
+            format!("EPUB version {version}; expected 2.0 or 3.0"),
         ));
     }
     let manifest = child(root, OPF_NS, "manifest", path)?;
+    let mut nav = None;
     let mut resources = Vec::new();
     let mut ids = BTreeMap::new();
     let mut paths = BTreeSet::new();
@@ -92,6 +93,18 @@ pub(crate) fn parse(archive: &mut EpubArchive, path: &str) -> Result<Package, Mi
                 format!("missing manifest resource {id}: {resource_path}"),
             ));
         }
+        if version == "3.0"
+            && item
+                .attribute("properties")
+                .is_some_and(|v| v.split_ascii_whitespace().any(|p| p == "nav"))
+        {
+            if attribute(item, "media-type", path)? != XHTML {
+                return Err(unsupported(path, "EPUB 3 navigation must be XHTML"));
+            }
+            if nav.replace(resource_path.clone()).is_some() {
+                return Err(ambiguous(path, "multiple EPUB 3 navigation documents"));
+            }
+        }
         resources.push(ManifestResource {
             id: id.into(),
             path: resource_path,
@@ -102,18 +115,22 @@ pub(crate) fn parse(archive: &mut EpubArchive, path: &str) -> Result<Package, Mi
         return Err(missing(path, "manifest items"));
     }
     let spine_node = child(root, OPF_NS, "spine", path)?;
-    let ncx_id = attribute(spine_node, "toc", path)?;
-    let ncx = ids
-        .get(ncx_id)
-        .map(|&i| &resources[i])
-        .ok_or_else(|| invalid(path, format!("spine toc {ncx_id} is not in manifest")))?;
-    if ncx.media_type != NCX {
-        return Err(unsupported(
-            path,
-            format!("spine toc {ncx_id} has media type {}", ncx.media_type),
-        ));
-    }
-    let ncx_path = ncx.path.clone();
+    let navigation_path = if version == "3.0" {
+        nav.ok_or_else(|| missing(path, "EPUB 3 manifest item with nav property"))?
+    } else {
+        let ncx_id = attribute(spine_node, "toc", path)?;
+        let ncx = ids
+            .get(ncx_id)
+            .map(|&i| &resources[i])
+            .ok_or_else(|| invalid(path, format!("spine toc {ncx_id} is not in manifest")))?;
+        if ncx.media_type != NCX {
+            return Err(unsupported(
+                path,
+                format!("spine toc {ncx_id} has media type {}", ncx.media_type),
+            ));
+        }
+        ncx.path.clone()
+    };
     let mut spine = Vec::new();
     for itemref in spine_node.children().filter(|n| n.is_element()) {
         if !itemref.has_tag_name((OPF_NS, "itemref")) {
@@ -157,6 +174,6 @@ pub(crate) fn parse(archive: &mut EpubArchive, path: &str) -> Result<Package, Mi
         metadata: super::metadata::read(root),
         resources,
         spine,
-        ncx_path,
+        navigation_path,
     })
 }

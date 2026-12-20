@@ -6,7 +6,7 @@ Status: normative contract 1.0. M0 inspection, extraction of `control.json` and 
 
 X separates translation content from the information needed to put it back into an EPUB. Minami identifies and maps content; an external translator supplies text. The translator never supplies authoritative XHTML, attributes, resource paths, or reconstruction instructions.
 
-The serialization is JSON. Extraction uses the existing EPUB 2 ZIP, package, spine, and NCX readers; it adds no parallel EPUB reader and does not change `InspectionReport` or the existing inspection API. The complete XHTML vocabulary is listed below. ZIP metadata policy and implementation budgets are documented in [architecture](architecture.md) and [development](development.md).
+The serialization is JSON. Extraction uses the existing EPUB 2 and 3 ZIP, package, spine, and navigation readers; it adds no parallel EPUB reader and does not change `InspectionReport` or the existing inspection API. The complete XHTML vocabulary is listed below. ZIP metadata policy and implementation budgets are documented in [architecture](architecture.md) and [development](development.md).
 
 The words **must**, **must not**, and **reject** below define the unchanged contract for extraction, coverage auditing, structural translation validation, reconstruction, and the builder. References below to future implementation preserve the original specification's historical wording.
 
@@ -92,10 +92,10 @@ The supported vocabulary is explicit:
 
 | Role | Elements and handling |
 | --- | --- |
-| Flow containers | `body`, `div`, `center`, `blockquote`, `p`, `h1`–`h6`, `li`, `dt`, `dd`, `td`, `th`, `caption` |
+| Flow containers | `section`, `nav`, `article`, `aside`, `main`, `header`, `footer`, `figure`, `figcaption`, `address`, `body`, `div`, `center`, `blockquote`, `p`, `h1`–`h6`, `li`, `dt`, `dd`, `td`, `th`, `caption` |
 | Structural containers | `ol`, `ul`, `dl`, `table`, `thead`, `tbody`, `tfoot`, `tr`, `colgroup`; recurse without joining different children |
-| Paired inline elements | `i`, `b`, `em`, `strong`, `span`, `a`, `sup`, `sub`, `big`, `small`, `font`, `del`, `s`, `u`, except the opaque cases below |
-| Atomic content | `br`, `img`, a complete SVG subtree, comments, processing instructions, empty inline subtrees, protected spaces, and a complete `sup`/`sub` containing a link |
+| Paired inline elements | `mark`, `time`, `abbr`, `cite`, `q`, `bdi`, `bdo`, `ins`, `dfn`, `data`, `i`, `b`, `em`, `strong`, `span`, `a`, `sup`, `sub`, `big`, `small`, `font`, `del`, `s`, `u`, except the opaque cases below |
+| Atomic content | `wbr`, `br`, `img`, a complete SVG subtree, comments, processing instructions, empty inline subtrees, protected spaces, and a complete `sup`/`sub` containing a link |
 | Preserved boundaries | `hr`, `col`, opaque `script`/`style` subtrees; none supplies editable text |
 
 Within each flow container, a maximal consecutive group of direct text and inline/atomic children is one unit. A block or structural child ends the group and is traversed independently. This covers text directly in a `center`, a list item, a table cell, or either side of a nested table without extracting parent and child text twice. Paired inline elements may contain only supported inline/atomic content, not blocks.
@@ -149,7 +149,7 @@ Atomic-order and ID-anchor checks are derived from the existing marker records a
 | Record | Fields |
 | --- | --- |
 | Control root | `format_version`, `extraction_id`, `source`, `spine`, `documents`, `navigation`, `sections`, `segments`, `preserved` |
-| `source` | `epub_sha256`, `epub_version`, `package_path`, `ncx_path`; strings obtained from the original |
+| `source` | `epub_sha256`, `epub_version`, `package_path`, `ncx_path`; strings obtained from the original. The legacy key `ncx_path` holds the XHTML navigation path for EPUB 3 |
 | Document | `id`, `manifest_id`, `path`, `body`; `body` is a byte interval |
 | Section | `id`, `document_id`, `range`, `navigation_positions` |
 | Segment | `id`, `document_id`, `section_id`, `range`, `markers` |
@@ -281,7 +281,7 @@ Errors must distinguish syntax, origin/version mismatch, control mismatch, cover
 
 XHTML requires well-formed XML 1.0, UTF-8 (an optional BOM is preserved), an XHTML `html` root, and one `body`. Minami does not perform DTD validation or repair malformed markup. Legacy `center` and `font` are deliberately included because the reference book uses them despite its XHTML 1.1 declaration.
 
-A DOCTYPE may be absent or identify XHTML 1.1 with public ID `-//W3C//DTD XHTML 1.1//EN` and system ID `http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd` (the HTTPS spelling is also accepted). No DTD is fetched. Internal subsets, entity declarations, `xml:base`, unsupported encodings, and unknown named entities are rejected. Without a DTD, only XML's five predefined named entities and numeric references are accepted. With the recognized XHTML 1.1 declaration, the one additional offline alias is `nbsp` → U+00A0. This is a limited entity subset, not a general XHTML entity resolver.
+A DOCTYPE may be absent, use `<!DOCTYPE html>`, or identify XHTML 1.1 with public ID `-//W3C//DTD XHTML 1.1//EN` and system ID `http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd` (the HTTPS spelling is also accepted). No DTD is fetched. Internal subsets, entity declarations, `xml:base`, unsupported encodings, and unknown named entities are rejected. Without a DTD, only XML's five predefined named entities and numeric references are accepted. With the recognized XHTML 1.1 declaration, the one additional offline alias is `nbsp` → U+00A0. This is a limited entity subset, not a general XHTML entity resolver.
 
 Source text uses decoded character values, not literal `&amp;`/`&#...;` spellings. XML line-ending handling is applied to linguistic text. CDATA inside a segment becomes ordinary text; its entity-like spellings are literal characters. Entity handling must respect XML lexical contexts, not globally replace strings inside comments or CDATA. Original byte positions must still refer to the unnormalized buffer: preprocessing `&nbsp;`, resolving references, CRLF normalization, and multibyte characters must never shift stored coordinates. A future XHTML reader needs lexical spans or a reversible position map; normalized parser text alone is insufficient. Existing structural OPF/NCX parsing must not be relaxed to implement this XHTML-specific policy.
 
@@ -525,7 +525,7 @@ This is structural evidence for the proposal, not an extraction/rebuild test or 
 
 ## Limitations and deferred work
 
-- Extraction supports the specified EPUB 2/XHTML vocabulary, UTF-8, and offline entity subset. EPUB 3, arbitrary DTDs/entities, `pre`/inherited `xml:space="preserve"`, MathML, ruby, form content, and other unknown constructs need explicit support. Unsupported constructs fail extraction rather than yielding a complete-looking partial result.
+- Extraction supports the specified EPUB 2 and 3 XHTML vocabulary, UTF-8, and offline entity subset. Arbitrary DTDs/entities, `pre`/inherited `xml:space="preserve"`, MathML, ruby, form content, and other unknown constructs need explicit support. Unsupported constructs fail extraction rather than yielding a complete-looking partial result.
 - Fragment targets requiring a mid-segment split are rejected. Chapter boundaries are not inferred from typography, filenames, or headings absent from NCX.
 - All attributes, head text, OPF metadata, NCX labels, `pageList`, and `navList` remain untranslated. SVG/image text and textual attributes such as `alt`/`title` require an explicit extension, not silent translation under 1.0.
 - Extraction prioritizes preservation of original protected spaces over introducing new nonbreaking spaces required by a target language. U+00A0/U+2007/U+202F are forbidden in `text`; only existing atoms can represent them.

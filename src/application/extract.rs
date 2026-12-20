@@ -306,7 +306,7 @@ fn from_snapshot_with(
     let mut archive = archive::from_file(file, resource)?;
     let package_path = package::locate(&mut archive)?;
     let package = package::parse(&mut archive, &package_path)?;
-    let navigation = navigation::parse(&mut archive, &package.ncx_path, &package.resources)?;
+    let navigation = navigation::parse(&mut archive, &package)?;
     let mut result = Extraction {
         control: Control {
             format_version: x::VERSION,
@@ -315,7 +315,7 @@ fn from_snapshot_with(
                 epub_sha256: digest,
                 epub_version: package.version,
                 package_path,
-                ncx_path: package.ncx_path,
+                ncx_path: package.navigation_path,
             },
             spine: package.spine.clone(),
             documents: Vec::new(),

@@ -84,8 +84,11 @@ fn role(doc: &Document, index: &Index, node_index: usize, path: &str) -> Result<
         ));
     }
     Ok(match element.name.as_str() {
-        "body" | "div" | "center" | "blockquote" | "p" | "h1" | "h2" | "h3" | "h4" | "h5"
-        | "h6" | "li" | "dt" | "dd" | "td" | "th" | "caption" => Role::Flow,
+        "body" | "section" | "nav" | "article" | "aside" | "main" | "header" | "footer"
+        | "figure" | "figcaption" | "address" | "div" | "center" | "blockquote" | "p" | "h1"
+        | "h2" | "h3" | "h4" | "h5" | "h6" | "li" | "dt" | "dd" | "td" | "th" | "caption" => {
+            Role::Flow
+        }
         "ol" | "ul" | "dl" | "table" | "thead" | "tbody" | "tfoot" | "tr" | "colgroup" => {
             Role::Structural
         }
@@ -96,7 +99,7 @@ fn role(doc: &Document, index: &Index, node_index: usize, path: &str) -> Result<
                 Role::Inline
             }
         }
-        "img" | "br" => {
+        "img" | "br" | "wbr" => {
             if !node.children.is_empty() {
                 return Err(invalid(
                     path,

@@ -325,7 +325,7 @@ fn ambiguous_and_missing_structures() {
 #[test]
 fn unsupported_reading_formats_are_explicit() {
     for opf in [
-        OPF.replace("version=\"2.0\"", "version=\"3.0\""),
+        OPF.replace("version=\"2.0\"", "version=\"4.0\""),
         OPF.replace("application/xhtml+xml", "image/svg+xml"),
     ] {
         let mut files = entries();

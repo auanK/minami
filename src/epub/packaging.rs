@@ -147,7 +147,7 @@ pub(crate) fn verify(
     let mut rebuilt = archive::from_file(file, "staged EPUB verification")?;
     let package_path = package::locate(&mut rebuilt)?;
     let package = package::parse(&mut rebuilt, &package_path)?;
-    navigation::parse(&mut rebuilt, &package.ncx_path, &package.resources)?;
+    navigation::parse(&mut rebuilt, &package)?;
     let mut rebuilt = rebuilt.into_zip();
     let mime = rebuilt
         .by_index_raw(0)
